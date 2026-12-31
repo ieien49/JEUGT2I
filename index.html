@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mettre le paquet</title>
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;margin:0;padding:14px;background:#faf8f5;color:#1d2340}
+h1,h2{margin:.2em 0 .6em;color:#a92a58}
+h2{font-size:1.25rem;color:#1d2340}
+button,input,select{font:inherit;border-radius:10px;border:2px solid #d8d2c8;background:#fff;color:inherit;padding:11px 14px}
+button{cursor:pointer}
+button.main{background:#a92a58;border-color:#a92a58;color:#fff;font-weight:700}
+button.sel{border-color:#1b9cb5;background:#d9f2f7}
+button:disabled{opacity:.4;cursor:default}
+.col{display:flex;flex-direction:column;gap:9px;max-width:640px;margin:auto}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.card{background:#fff;border:1px solid #e5e0d8;border-radius:12px;padding:12px}
+.bar{display:grid;grid-template-columns:minmax(110px,34%) 1fr 46px;gap:8px;align-items:center;margin:6px 0}
+.bar i{display:block;height:24px;background:#1b9cb5;border-radius:6px;transition:width .5s}
+.bar.good i{background:#2e8b57}
+.bar.good span:first-child{font-weight:700;color:#2e8b57}
+.big{font-size:2.4rem;font-weight:800;text-align:center}
+.chip{background:#fff;border:1px solid #e5e0d8;border-radius:20px;padding:5px 12px}
+table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #e5e0d8;padding:6px;text-align:center}
+svg{width:100%;max-height:340px;touch-action:manipulation}
+#err{color:#b00020;white-space:pre-wrap}
+.net{position:relative;height:270px;background:#1d2340;border-radius:14px;overflow:hidden;color:#fff}
+.n{position:absolute;transform:translate(-50%,-50%);text-align:center;font-size:.75rem;white-space:nowrap}
+.n b{display:block;font-size:1.7rem;width:46px;height:46px;line-height:46px;margin:auto;border-radius:50%;background:#353d66;transition:.3s}
+.n.on b{background:#1b9cb5;box-shadow:0 0 14px #1b9cb5}
+.pk{position:absolute;font-size:1.6rem;transform:translate(-50%,-50%)}
+.pk.ok{animation:vol 1.8s ease-in forwards}
+.pk.ko{animation:perdu 1.6s ease-in forwards}
+@keyframes vol{to{left:93%;top:50%}}
+@keyframes perdu{50%{transform:translate(-50%,-50%) scale(1.8) rotate(25deg)}to{top:112%;opacity:0}}
+.msg{display:flex;flex-wrap:wrap;gap:5px;justify-content:center}
+.msg span{padding:5px 9px;border-radius:7px;border:2px dashed #bbb;min-width:38px;text-align:center}
+.msg .recu{border:2px solid #2e8b57;background:#e3f4ea;font-weight:700}
+.msg .lost{border-color:#b00020;color:#b00020}
+small{color:#666}
+</style>
+</head>
+<body>
+<div id="err"></div>
+<div id="app" class="col">Connexion à Grist…</div>
+<script>
+const T = {q:'JeuQuestions', p:'JeuPartie', r:'JeuReponses', j:'JeuJoueurs'};
+const EMOJIS = ['🦔','🦊','🐙','🦉','🐝','🐢','🦩','🐳','🦄','🐸','🐼','🦁','🐧','🦜','🐞'];
+const MAX_JOUEURS = 15;
+// Un mot (ou groupe de mots) du message est livré par question réussie
+const MESSAGE = 'Bravo à toute la classe : le réseau le plus fiable, c\'est vous !';
+const SEUIL = 0.5;   // réussite moyenne nécessaire pour livrer le paquet
+// Schéma de routeurs (reprend la diapo "représentation schématisée d'Internet")
+const NOEUDS = {A:[90,60],B:[70,180],C:[250,50],D:[200,190],E:[380,110],F:[300,250],G:[440,230]};
+const LIENS = 'AC AB BD DC DE DF CE CF EF EG FG'.split(' ');
+
+/* ---------- Questions (modifiables ensuite dans la table JeuQuestions) ---------- */
+const Q = (Type,Enonce,Options,Bonne_reponse,Duree_s,Explication) =>
+  ({Type,Enonce,Options:Options.join('\n'),Bonne_reponse,Duree_s,Explication});
+const QUESTIONS = [
+  Q('tri','Internet ou Web ? Classe chaque élément.',
+    ['Protocole TCP/IP','Lien hypertexte','Routeur','Page consultée en HTTPS','Adresse IP','URL'],
+    'Internet|Web|Internet|Web|Internet|Web',45,'Internet est le réseau (infrastructure), le Web un service construit dessus.'),
+  Q('qcm','En 1969, combien d\'ordinateurs relie ARPANET ?',['2','4','13','100'],'4',20,'UCLA, SRI, Santa Barbara et Utah.'),
+  Q('ordre','La frise : touche les événements du plus ancien au plus récent.',
+    ['Invention du Web','Création de Google','Premier message sur ARPANET','ARPANET adopte TCP/IP'],
+    'Premier message sur ARPANET|ARPANET adopte TCP/IP|Invention du Web|Création de Google',45,'1969, 1983, 1989, 1998.'),
+  Q('qcm','Qui ajoute les adresses IP aux données à transmettre ?',['Le protocole IP','Le protocole TCP','Le serveur DNS','Le switch'],'Le protocole IP',20,'IP adresse et achemine ; TCP découpe, numérote et contrôle.'),
+  Q('ordre','TCP en panique : remets les paquets dans l\'ordre !',['4 · des','1 · Il','5 · réseaux','2 · est','6 · !','3 · le réseau'],
+    '1 · Il|2 · est|3 · le réseau|4 · des|5 · réseaux|6 · !',30,'TCP réordonne les paquets grâce à leur numéro.'),
+  Q('chemin','Routeurs C et F en panne : achemine le paquet de A à G.',['A>G','CF'],'',45,'Les paquets contournent les pannes. Chemin : A, B, D, E, G.'),
+  Q('qcm','Un paquet envoyé n\'a reçu aucun accusé de réception. Que fait l\'émetteur ?',
+    ['Il le renvoie après un délai','Il abandonne le message','Il change d\'adresse IP','Il interroge le serveur DNS'],'Il le renvoie après un délai',20,'C\'est le mécanisme d\'accusé de réception et de renvoi de TCP.'),
+  Q('qcm','À quoi sert un serveur DNS ?',['À trouver l\'adresse IP à partir d\'un nom','À chiffrer les échanges','À classer les pages web','À découper les paquets'],
+    'À trouver l\'adresse IP à partir d\'un nom',20,'Le DNS est l\'annuaire.'),
+  Q('qcm','Laquelle de ces étapes ne fait PAS partie du travail d\'un moteur de recherche ?',['Collecter les pages','Indexer les mots','Héberger tous les sites','Classer les réponses'],
+    'Héberger tous les sites',25,'Exploration, indexation et classement, affichage.'),
+  Q('ordre','Forge ton permalien : assemble les morceaux dans l\'ordre.',['bpt6k32035385','ark:/','https://','12148/','gallica.bnf.fr/'],
+    'https://|gallica.bnf.fr/|ark:/|12148/|bpt6k32035385',40,'Protocole, serveur, étiquette, NAAN, nom ARK.'),
+  Q('mise','Question finale. Qu\'est-ce qui permet à un permalien de survivre à un changement de nom de serveur ?',
+    ['Un résolveur qui redirige','Le protocole HTTPS','Un moteur de recherche','Une nouvelle adresse IP'],'Un résolveur qui redirige',30,'Le résolveur redirige l\'identifiant pérenne vers le serveur actuel.')
+];
+
+/* ---------- Schéma Grist (l'ordre de création compte à cause des formules) ---------- */
+const col = (id,type) => ({id,type,isFormula:false,formula:''});
+const f = (id,type,formula) => ({id,type,isFormula:true,formula});
+const trig = (id,type,formula) => ({id,type,isFormula:false,formula});
+const DT = 'DateTime:Europe/Paris';
+const SCHEMA = {
+  JeuQuestions: [col('Ordre','Numeric'),col('Type','Text'),col('Enonce','Text'),col('Options','Text'),
+    col('Bonne_reponse','Text'),col('Duree_s','Numeric'),col('Explication','Text')],
+  JeuPartie: [col('Question','Int'),col('Phase','Text'),trig('Lancee_le',DT,'NOW()'),
+    f('Reponse_revelee','Text','JeuQuestions.lookupOne(id=$Question).Bonne_reponse if $Phase == "revelation" else ""'),
+    f('Explication_revelee','Text','JeuQuestions.lookupOne(id=$Question).Explication if $Phase == "revelation" else ""')],
+  JeuReponses: [col('Joueur','Int'),col('Question','Int'),col('Choix','Text'),col('Risque','Bool'),
+    trig('Recue_le',DT,'NOW()'),
+    trig('Depart',DT,'r = JeuPartie.lookupRecords(Question=$Question, Phase="question")\nreturn list(r)[-1].Lancee_le if r else None'),
+    f('Delai','Numeric','return ($Recue_le - $Depart).total_seconds() if $Depart and $Recue_le else None'),
+    f('Part','Numeric',[
+      'q = JeuQuestions.lookupOne(id=$Question)',
+      'choix = ($Choix or "").split("|")',
+      'if q.Type == "chemin":',
+      '  opts = q.Options.split("\\n")',
+      '  debut, fin = opts[0].split(">")',
+      '  pannes = opts[1].strip()',
+      `  liens = "${LIENS.join(' ')}".split()`,
+      '  ok = choix[0] == debut and choix[-1] == fin and not any(n in pannes for n in choix)',
+      '  ok = ok and all((a+b) in liens or (b+a) in liens for a, b in zip(choix, choix[1:]))',
+      '  return 1 if ok else 0',
+      'bonne = (q.Bonne_reponse or "").split("|")',
+      'if q.Type in ("tri", "ordre"):',
+      '  return sum(1 for a, b in zip(choix, bonne) if a == b) / float(len(bonne))',
+      'return 1 if choix == bonne else 0'].join('\n')),
+    f('Points','Int',[
+      'premiere = list(JeuReponses.lookupRecords(Joueur=$Joueur, Question=$Question))[0]',
+      'q = JeuQuestions.lookupOne(id=$Question)',
+      'if premiere.id != $id or $Delai is None or $Delai > q.Duree_s + 4:',
+      '  return 0',
+      'if q.Type == "mise" and $Risque:',
+      '  return 1500 if $Part == 1 else -500',
+      'vitesse = max(0, 1 - $Delai / q.Duree_s)',
+      'return int(round($Part * (500 + 500 * vitesse)))'].join('\n'))],
+  JeuJoueurs: [col('Pseudo','Text'),col('Emoji','Text'),
+    f('Score','Int','sum(JeuReponses.lookupRecords(Joueur=$id).Points)')]
+};
+
+/* ---------- État ---------- */
+let D = {q:[],p:[],r:[],j:[]};
+let moi = null, prof = false, cle = 'jeu', saisie = [], risque = false, renduProf = '';
+let vueCle = '', vuLance = {id:0,t:0}, file = Promise.resolve(), attente = 0, envoi = false, masquer = true, confirmeReset = 0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const lignes = d => d.id.map((id,i) => Object.fromEntries(Object.keys(d).map(k => [k,d[k][i]])));
+const act = a => grist.docApi.applyUserActions(a);
+const erreur = e => { $('err').textContent = e ? 'Erreur : ' + (e.message || e) : ''; };
+const memo = {
+  get(){ try { return JSON.parse(localStorage.getItem(cle)); } catch(e){ return null; } },
+  set(v){ try { localStorage.setItem(cle, JSON.stringify(v)); } catch(e){} }
+};
+
+async function installer(){
+  const existantes = await grist.docApi.listTables();
+  const actions = Object.entries(SCHEMA).filter(([n]) => !existantes.includes(n)).map(([n,c]) => ['AddTable',n,c]);
+  if (actions.length) await act(actions);
+  const q = await grist.docApi.fetchTable(T.q);
+  if (!q.id.length) await act(QUESTIONS.map((x,i) => ['AddRecord',T.q,null,{Ordre:i+1,...x}]));
+}
+
+function charger(){
+  attente++;
+  return file = file.then(lire).finally(() => attente--);
+}
+async function lire(){
+  try {
+    const [q,p,r,j] = await Promise.all(Object.values(T).map(t => grist.docApi.fetchTable(t)));
+    D = {q:lignes(q).sort((a,b)=>a.Ordre-b.Ordre), p:lignes(p).sort((a,b)=>a.id-b.id),
+         r:lignes(r).sort((a,b)=>a.id-b.id), j:lignes(j)};
+    erreur();
+    afficher();
+  } catch(e){ erreur(e); }
+}
+
+function etat(){
+  const p = D.p[D.p.length-1] || {id:0,Phase:'attente',Question:0};
+  const q = D.q.find(x => x.id === p.Question);
+  // Le chrono part du moment où CET appareil voit la question (évite les horloges décalées)
+  const lance = [...D.p].reverse().find(x => x.Phase === 'question');
+  if (lance && lance.id !== vuLance.id) vuLance = {id:lance.id, t:Date.now()};
+  return {p,q,reps: q ? reponses(q.id) : []};
+}
+const envoiDe = id => [...D.p].reverse().find(x => x.Question === id && x.Phase === 'question');
+function reponses(id){
+  const L = envoiDe(id), reps = [];
+  if (L) for (const r of D.r) if (r.Question === id && r.Depart === L.Lancee_le && !reps.some(x => x.Joueur === r.Joueur)) reps.push(r);
+  return reps;
+}
+// État de chaque paquet du message : attente, recu ou lost
+function paquets(){
+  const mots = MESSAGE.split(' '), n = D.q.length;
+  return D.q.map((q,i) => {
+    const mot = mots.slice(Math.floor(i*mots.length/n), Math.floor((i+1)*mots.length/n)).join(' ');
+    const L = envoiDe(q.id), fini = L && D.p.some(x => x.id > L.id && x.Question === q.id && x.Phase === 'revelation');
+    const reps = fini ? reponses(q.id) : [];
+    const taux = reps.length ? reps.reduce((t,r) => t + (r.Part||0), 0) / reps.length : 0;
+    return {q, mot, statut: !fini ? 'attente' : taux >= SEUIL ? 'recu' : 'lost'};
+  });
+}
+const message = () => `<div class="msg">${paquets().map((x,i) =>
+  `<span class="${x.statut}">${x.statut==='recu' ? esc(x.mot) : x.statut==='lost' ? '💥' : i+1}</span>`).join('')}</div>`;
+
+// La carte : chaque joueur est un routeur entre l'émetteur et le destinataire
+function carte(p,reps){
+  const n = D.j.length, cols = Math.max(1, Math.ceil(n/3));
+  const pos = i => [20 + 60*(Math.floor(i/3)+.5)/cols, 18 + 31*(i%3)];
+  const noeud = (x,y,e,nom,on) => `<span class="n ${on?'on':''}" style="left:${x}%;top:${y}%"><b>${e}</b>${esc(nom)}</span>`;
+  let h = noeud(7,50,'💻','Émetteur') + noeud(93,50,'🖥️','Destinataire');
+  D.j.forEach((j,i) => {
+    const [x,y] = pos(i), r = reps.find(r => r.Joueur === j.id);
+    h += noeud(x,y,esc(j.Emoji),j.Pseudo,r);
+    if (r && p.Phase === 'question') h += `<span class="pk" style="left:${x+4}%;top:${y-6}%">📨</span>`;
+    if (p.Phase === 'revelation') h += `<span class="pk ${r && r.Part>=SEUIL?'ok':'ko'}" style="left:${x}%;top:${y}%">${r && r.Part>=SEUIL?'📨':'💥'}</span>`;
+  });
+  return `<div class="net">${h}</div>`;
+}
+const reste = q => Math.max(0, Math.ceil(q.Duree_s - (Date.now()-vuLance.t)/1000));
+const opts = q => (q.Options||'').split('\n');
+
+function afficher(){
+  if (prof) return ecranProf();
+  ecranJoueur();
+}
+
+/* ---------- Écran joueur ---------- */
+function ecranJoueur(){
+  const {p,q,reps} = etat();
+  const j = moi && D.j.find(x => x.id === moi.id && x.Pseudo === moi.pseudo);
+  const ma = j && reps.find(r => r.Joueur === j.id);
+  const k = [j?.id, p.id, !!ma, ma?.Points, ma?.Part, paquets().map(x=>x.statut)].join('-');
+  // On ne redessine que si l'état change, pour ne pas effacer une saisie en cours
+  if (j && k === vueCle) return;
+  if (!j && vueCle === 'inscription') return;
+  if (!j){
+    vueCle = 'inscription';
+    $('app').innerHTML = `<h1>Mettre le paquet 📦</h1>
+      <input id="pseudo" maxlength="20" placeholder="Ton identifiant (ou celui du binôme)">
+      <select id="emoji">${EMOJIS.map(e=>`<option>${e}</option>`).join('')}</select>
+      <button class="main" id="ok">Rejoindre</button>`;
+    $('ok').onclick = inscrire;
+    return;
+  }
+  if (k.split('-')[1] !== vueCle.split('-')[1]) { saisie = []; risque = false; }
+  vueCle = k;
+  // Les points de la question en cours restent cachés jusqu'à la révélation
+  const score = (j.Score||0) - (p.Phase === 'question' && ma ? ma.Points : 0);
+  let h = `<div class="row"><span class="chip">${esc(j.Emoji)} ${esc(j.Pseudo)}</span><span class="chip">${score} pts</span></div>`;
+  if (p.Phase === 'attente' || !q) h += `<div class="card big">📡<br><small>En attente du prochain paquet…</small></div>`;
+  else if (p.Phase === 'classement') h += `<h2>Classement</h2>${podium()}`;
+  else if (p.Phase === 'revelation') h += `<h2>${esc(q.Enonce)}</h2>
+      <div class="card big">${ma && ma.Part>=SEUIL ? '📨 Ton paquet est arrivé !' : '💥 Paquet perdu'}<br><small>${ma ? (ma.Points>0?'+':'')+ma.Points+' pts' : 'pas de réponse'}</small></div>
+      <div class="card">${p.Reponse_revelee ? '<b>Réponse :</b> '+esc(p.Reponse_revelee.split('|').join(' → '))+'<br>' : ''}${esc(p.Explication_revelee)}</div>`;
+  else if (ma) h += `<div class="card big">📨<br><small>Réponse envoyée, accusé de réception OK</small></div>`;
+  else h += `<div class="big" id="chrono">${reste(q)}</div><h2>${esc(q.Enonce)}</h2><div id="zone" class="col"></div>`;
+  if (p.Phase !== 'question') h += `<div class="card"><b>Le message</b>${message()}</div>`;
+  $('app').innerHTML = h;
+  if ($('zone')) zone(q);
+}
+
+function zone(q){
+  const z = $('zone'), o = opts(q);
+  const bouton = (txt,sel,fn,off) => { const b = document.createElement('button'); b.textContent = txt;
+    if (sel) b.className = 'sel'; b.disabled = !!off; b.onclick = fn; return b; };
+  const valider = (ok,choix) => { const b = bouton('Envoyer 📨', false, () => repondre(q,choix), !ok); b.className = 'main'; z.append(b); };
+  z.innerHTML = '';
+  if (q.Type === 'qcm') o.forEach(x => z.append(bouton(x,false,() => repondre(q,x))));
+  if (q.Type === 'mise'){
+    z.append(bouton(risque ? '🔥 Risqué : +1500 ou −500 (toucher pour changer)' : '🛟 Prudent : points normaux (toucher pour changer)', risque, () => { risque = !risque; zone(q); }));
+    o.forEach(x => z.append(bouton(x,false,() => repondre(q,x))));
+  }
+  if (q.Type === 'ordre'){
+    z.insertAdjacentHTML('beforeend', `<div class="card">${saisie.length ? saisie.map(esc).join(' → ') : '<small>Touche les éléments dans l\'ordre</small>'}</div>`);
+    o.forEach(x => z.append(bouton(x,false,() => { saisie.push(x); zone(q); }, saisie.includes(x))));
+    z.append(bouton('↩ Annuler le dernier',false,() => { saisie.pop(); zone(q); }, !saisie.length));
+    valider(saisie.length === o.length, saisie.join('|'));
+  }
+  if (q.Type === 'tri'){
+    o.forEach((x,i) => {
+      const d = document.createElement('div'); d.className = 'card row';
+      d.innerHTML = `<span style="flex:1">${esc(x)}</span>`;
+      ['Internet','Web'].forEach(c => d.append(bouton(c, saisie[i]===c, () => { saisie[i] = c; zone(q); })));
+      z.append(d);
+    });
+    valider(o.every((_,i) => saisie[i]), o.map((_,i) => saisie[i]).join('|'));
+  }
+  if (q.Type === 'chemin'){
+    const pannes = o[1] || '';
+    z.insertAdjacentHTML('beforeend', reseau(pannes, l => saisie.some((n,i) => i && (saisie[i-1]+n===l || n+saisie[i-1]===l)) ? 7 : 2, saisie)
+      + `<div class="card">${saisie.join(' → ') || '<small>Touche les routeurs, départ compris</small>'}</div>`);
+    z.querySelectorAll('[data-n]').forEach(g => g.onclick = () => {
+      const n = g.dataset.n, der = saisie[saisie.length-1];
+      if (pannes.includes(n) || saisie.includes(n)) return;
+      if (der && !LIENS.includes(der+n) && !LIENS.includes(n+der)) return;
+      saisie.push(n); zone(q);
+    });
+    z.append(bouton('↩ Annuler le dernier',false,() => { saisie.pop(); zone(q); }, !saisie.length));
+    valider(saisie.length > 1, saisie.join('|'));
+  }
+}
+
+function reseau(pannes, epaisseur, choisis){
+  return `<svg viewBox="0 0 510 300">` +
+    LIENS.map(l => { const [a,b] = [NOEUDS[l[0]],NOEUDS[l[1]]], e = epaisseur(l);
+      return `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${e>2?'#1b9cb5':'#bbb'}" stroke-width="${e}"/>`; }).join('') +
+    Object.entries(NOEUDS).map(([n,[x,y]]) => `<g data-n="${n}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="28" fill="${pannes.includes(n)?'#b00020':choisis.includes(n)?'#1b9cb5':'#1d2340'}"/>
+      <text x="${x}" y="${y+7}" text-anchor="middle" fill="#fff" font-size="20">${pannes.includes(n)?'✖':n}</text></g>`).join('') + `</svg>`;
+}
+
+async function inscrire(){
+  const pseudo = $('pseudo').value.trim(), emoji = $('emoji').value;
+  if (!pseudo) return;
+  $('ok').disabled = true;
+  await charger();
+  const pris = D.j.some(j => j.Pseudo.toLowerCase() === pseudo.toLowerCase());
+  if (pris || D.j.length >= MAX_JOUEURS){
+    $('ok').disabled = false;
+    return erreur(pris ? 'identifiant déjà pris.' : 'la partie est complète.');
+  }
+  try {
+    const res = await act([['AddRecord',T.j,null,{Pseudo:pseudo,Emoji:emoji}]]);
+    moi = {id:res.retValues[0], pseudo};
+    memo.set(moi); vueCle = '';
+    await charger();
+  } catch(e){ erreur(e); $('ok').disabled = false; }
+}
+
+async function repondre(q,choix){
+  if (envoi) return;
+  envoi = true;
+  try {
+    await act([['AddRecord',T.r,null,{Joueur:moi.id, Question:q.id, Choix:choix, Risque:risque}]]);
+    await charger();
+  } catch(e){ erreur(e); }
+  envoi = false;
+}
+
+/* ---------- Écran enseignant (projeté) ---------- */
+function barres(items){
+  const max = Math.max(1, ...items.map(i => i.v));
+  return items.map(i => `<div class="bar ${i.ok?'good':''}"><span>${esc(i.nom)}</span><span><i style="width:${100*i.v/max}%"></i></span><b>${i.txt ?? i.v}</b></div>`).join('');
+}
+const podium = () => barres([...D.j].sort((a,b) => b.Score-a.Score).map((j,i) =>
+  ({nom:`${['🥇','🥈','🥉'][i]||(i+1)+'.'} ${j.Emoji} ${j.Pseudo}`, v:Math.max(0,j.Score||0), txt:j.Score||0, ok:i===0})));
+
+function viz(q,reps,rev){
+  const o = opts(q), bonne = (q.Bonne_reponse||'').split('|'), choix = reps.map(r => r.Choix.split('|'));
+  if (q.Type === 'qcm' || q.Type === 'mise')
+    return barres(o.map(x => ({nom:x, v:reps.filter(r => r.Choix===x).length, ok:rev && x===q.Bonne_reponse})))
+      + (q.Type === 'mise' ? `<p>🔥 ${reps.filter(r=>r.Risque).length} joueur(s) ont pris le risque</p>` : '');
+  if (q.Type === 'tri')
+    return `<p>% ayant choisi « Internet » (le reste : « Web »)</p>` + barres(o.map((x,i) => {
+      const n = choix.filter(c => c[i]==='Internet').length, pc = reps.length ? Math.round(100*n/reps.length) : 0;
+      return {nom: x + (rev ? ' → '+bonne[i] : ''), v:pc, txt:pc+' %'}; }));
+  if (q.Type === 'ordre'){
+    const noms = rev ? bonne : o;
+    return `<table><tr><th>Position choisie</th>${o.map((_,i)=>`<th>${i+1}</th>`).join('')}</tr>` +
+      noms.map(x => `<tr><th>${esc(x)}</th>${o.map((_,i) => { const n = choix.filter(c => c[i]===x).length;
+        return `<td style="background:rgba(27,156,181,${reps.length?n/reps.length:0});${rev&&bonne[i]===x?'outline:3px solid #2e8b57;outline-offset:-3px':''}">${n||''}</td>`; }).join('')}</tr>`).join('') + `</table>`;
+  }
+  const usage = l => choix.filter(c => c.some((n,i) => i && (c[i-1]+n===l || n+c[i-1]===l))).length;
+  return reseau(o[1]||'', l => usage(l) ? 3+14*usage(l)/reps.length : 2, []) + `<p>Trait épais : lien très emprunté.</p>`;
+}
+
+function ecranProf(){
+  const {p,q,reps} = etat();
+  const rev = p.Phase === 'revelation';
+  const idx = D.q.findIndex(x => x.id === p.Question), suivante = D.q.find(x => !envoiDe(x.id));
+  const perdu = paquets().some(x => x.statut === 'lost');
+  let h = `<div class="row">
+    <button class="main" data-a="suivante" ${suivante?'':'disabled'}>▶ Question ${suivante ? D.q.indexOf(suivante)+1 : ''}</button>
+    <button data-a="reveler" ${p.Phase==='question'?'':'disabled'}>👁 Révéler</button>
+    <button data-a="classement">🏆 Classement</button>
+    <button data-a="attente">⏸ Salle d'attente</button>
+    <button data-a="reset">${Date.now()<confirmeReset?'⚠ Confirmer l\'effacement':'Nouvelle partie'}</button>
+    <button data-a="renvoi" ${perdu && p.Phase!=='question'?'':'disabled'}>🔁 Renvoyer un paquet perdu</button>
+    <button data-a="bots">🤖 Répétition</button></div>
+    <label><input type="checkbox" id="masq" ${masquer?'checked':''}> Cacher la tendance tant que la réponse n'est pas révélée</label>`;
+  if (p.Phase === 'attente' || !q) h += `<h1>Mettre le paquet 📦</h1><div class="big">${D.j.length} routeur(s) connecté(s)</div>${carte(p,[])}${message()}`;
+  else if (p.Phase === 'classement') h += `<h1>${paquets().every(x=>x.statut==='recu') ? '🎉 Message livré ! 🎉' : 'Classement'}</h1>${message()}${podium()}`;
+  else {
+    h += `<h2>${idx+1}/${D.q.length} · ${esc(q.Enonce)}</h2>
+      <div class="row">${rev?'':`<span class="chip">⏱ <b id="chrono">${reste(q)}</b> s</span>`}<span class="chip">📨 ${reps.length}/${D.j.length} réponses</span></div>
+      ${carte(p,reps)}${message()}
+      <div class="card">${(!masquer || rev) ? viz(q,reps,rev) : '<small>Tendance masquée</small>'}</div>
+      <div class="card"><b>Course des paquets</b> (ordre d'arrivée)<div class="row">${reps.map((r,i) => { const j = D.j.find(x=>x.id===r.Joueur)||{};
+        return `<span class="chip">${i+1}. ${esc(j.Emoji)} ${esc(j.Pseudo)} · ${(r.Delai||0).toFixed(1)} s</span>`; }).join('')}</div></div>`;
+    if (rev) h += `<div class="card">${esc(q.Explication)}</div>`;
+  }
+  // Ne redessiner que si quelque chose change, sinon les animations repartent
+  const signature = h.replace(/id="chrono">\d+/, '');
+  if (signature === renduProf) return;
+  renduProf = signature;
+  $('app').innerHTML = h;
+  $('masq').onchange = e => { masquer = e.target.checked; ecranProf(); };
+  $('app').querySelectorAll('[data-a]').forEach(b => b.onclick = () => commander(b.dataset.a, p, suivante));
+}
+
+async function commander(a,p,suivante){
+  const phase = (Question,Phase) => act([['AddRecord',T.p,null,{Question,Phase}]]);
+  try {
+    if (a === 'renvoi') await phase(paquets().find(x => x.statut==='lost').q.id,'question');
+    if (a === 'bots') await repetition();
+    if (a === 'suivante') await phase(suivante.id,'question');
+    if (a === 'reveler') await phase(p.Question,'revelation');
+    if (a === 'classement') await phase(p.Question,'classement');
+    if (a === 'attente') await phase(p.Question,'attente');
+    if (a === 'reset'){
+      if (Date.now() > confirmeReset){ confirmeReset = Date.now()+5000; return ecranProf(); }
+      confirmeReset = 0;
+      const actions = [['r',D.r],['p',D.p],['j',D.j]].filter(([,l]) => l.length)
+        .map(([k,l]) => ['BulkRemoveRecord', T[k], l.map(x => x.id)]);
+      if (actions.length) await act(actions);
+    }
+    await charger();
+  } catch(e){ erreur(e); }
+}
+
+// Ajoute 8 joueurs fictifs, puis les fait répondre à chaque nouveau clic pendant une question
+async function repetition(){
+  const bots = D.j.filter(j => j.Pseudo.startsWith('Bot '));
+  if (!bots.length) return act(EMOJIS.slice(0,8).map((e,i) => ['AddRecord',T.j,null,{Pseudo:'Bot '+(i+1),Emoji:e}]));
+  const {p,q,reps} = etat();
+  if (!q || p.Phase !== 'question') return;
+  const hasard = l => l[Math.floor(Math.random()*l.length)];
+  const libres = bots.filter(b => !reps.some(r => r.Joueur === b.id));
+  if (!libres.length) return;
+  await act(libres.map(b => {
+    const juste = Math.random() < .7, o = opts(q);
+    let choix = q.Bonne_reponse;
+    if (q.Type === 'chemin') choix = juste ? 'A|B|D|E|G' : 'A|B|D';
+    else if (!juste) choix = q.Type === 'tri' ? o.map(() => hasard(['Internet','Web'])).join('|')
+      : q.Type === 'ordre' ? [...o].sort(() => Math.random()-.5).join('|') : hasard(o);
+    return ['AddRecord',T.r,null,{Joueur:b.id, Question:q.id, Choix:choix, Risque:Math.random()<.3}];
+  }));
+}
+
+/* ---------- Démarrage ---------- */
+const parUrl = new URLSearchParams(location.search).get('vue') === 'prof';
+prof = parUrl;
+grist.ready({requiredAccess:'full', onEditOptions: async () => {
+  await grist.setOption('vue', prof ? 'joueur' : 'prof');
+}});
+grist.onOptions(o => {
+  const v = parUrl || o?.vue === 'prof';
+  if (v !== prof){ prof = v; vueCle = ''; renduProf = ''; if (D.q.length) afficher(); }
+});
+(async () => {
+  try {
+    cle = 'jeu-' + await grist.docApi.getDocName();
+    moi = memo.get();
+    await installer();
+    await charger();
+    setInterval(() => { if (!attente) charger(); }, 2500);
+    setInterval(() => { const c = $('chrono'), {q} = etat(); if (c && q) c.textContent = reste(q); }, 500);
+  } catch(e){ erreur(e); }
+})();
+</script>
+</body>
+</html>
